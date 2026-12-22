@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AudioStretch — Time-Stretch &amp; Pitch-Shift Practice Player</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Drag-and-Drop Overlay -->
+  <div id="drop-overlay" class="drop-overlay">
+    <div class="drop-overlay-box">
+      <h2>Drop Audio File Here</h2>
+      <p>MP3, WAV, FLAC, OGG, M4A — processed 100% locally in your browser</p>
+    </div>
+  </div>
+
+  <!-- Upfront Decoding & Pre-Buffering Overlay -->
+  <div id="loading-overlay" class="loading-overlay">
+    <div class="loading-card">
+      <div id="loading-title" class="loading-title">Decoding Audio File...</div>
+      <div id="loading-sub" class="loading-sub">Decoding full track into memory &amp; pre-buffering Phase Vocoder</div>
+      <div class="loading-progress-wrap">
+        <div id="loading-bar" class="loading-progress-bar"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Header -->
+  <header class="app-header">
+    <div class="brand">
+      <h1><span class="brand-dot"></span>AudioStretch</h1>
+      <span class="brand-subtitle">Phase-Locked Time Stretch &bull; Key Shift &bull; 440Hz Fine Tune &bull; Practice Looper</span>
+    </div>
+
+    <div id="track-name" class="track-badge" title="Current loaded track">
+      No track loaded (Drop a file or click Demo Track)
+    </div>
+
+    <div class="header-actions">
+      <input type="file" id="file-input" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac,.opus" hidden />
+      <button id="btn-open-file" class="btn btn-primary" title="Open local audio file (MP3, WAV, FLAC, OGG)">
+        Open Audio File
+      </button>
+      <button id="btn-demo-track" class="btn" title="Generate a built-in guitar/chord practice track">
+        Load Demo Track
+      </button>
+      <select id="fft-size-select" class="select-input" title="Phase Vocoder FFT Window Size">
+        <option value="2048">Window: 2048 (Crisp / Drums)</option>
+        <option value="4096" selected>Window: 4096 (Balanced / 29a.ch)</option>
+        <option value="8192">Window: 8192 (Smooth / Chords)</option>
+      </select>
+      <button id="btn-export-wav" class="btn" disabled title="Export stretched/pitch-shifted track (or active loop) as WAV">
+        Export WAV
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="app-main">
+    <!-- Dual Waveform Section (Overview + Zoomed Detail) -->
+    <section class="waveform-section">
+      <div class="waveform-header">
+        <div class="time-readouts">
+          <span>POS: <strong id="time-current" class="time-current">00:00.00</strong> / <span id="time-total">00:00.00</span></span>
+          <span id="loop-readout" class="loop-status-pill">LOOP: OFF</span>
+        </div>
+        <div class="zoom-controls">
+          <span>Drag waveform to scrub &bull; Hold <kbd>Shift</kbd> + drag (or drag markers) to select A&ndash;B loop</span>
+          <button id="btn-zoom-out" class="btn btn-sm btn-mono" title="Zoom out detail waveform">&minus;</button>
+          <span id="zoom-label" class="btn-mono">12s view</span>
+          <button id="btn-zoom-in" class="btn btn-sm btn-mono" title="Zoom in detail waveform">+</button>
+        </div>
+      </div>
+
+      <!-- Full Track Overview Waveform -->
+      <div class="canvas-wrap-overview" title="Click or drag to jump anywhere in the song">
+        <canvas id="canvas-overview"></canvas>
+      </div>
+
+      <!-- Zoomed Scrolling Detail Waveform -->
+      <div class="canvas-wrap-detail" title="Drag to scrub; Shift+drag to draw loop; drag [A] or [B] handles to adjust loop">
+        <canvas id="canvas-detail"></canvas>
+      </div>
+    </section>
+
+    <!-- Transport & Continuous Loop Toolbar -->
+    <section class="transport-bar">
+      <div class="transport-group">
+        <button id="btn-play" class="btn btn-primary btn-play" title="Play / Pause (Space)">
+          &#9654; Play
+        </button>
+        <button id="btn-restart" class="btn" title="Jump to Loop Start (if looping) or Track Start (W / Backspace)">
+          &#9198; To Start / A
+        </button>
+        <button id="btn-seek-back" class="btn btn-sm btn-mono" title="Seek back 5 seconds (Left Arrow)">
+          &minus;5s
+        </button>
+        <button id="btn-seek-fwd" class="btn btn-sm btn-mono" title="Seek forward 5 seconds (Right Arrow)">
+          +5s
+        </button>
+      </div>
+
+      <div class="transport-group">
+        <button id="btn-set-in" class="btn btn-amber" title="Set Loop Start [A] at current playhead (Key: I or [)">
+          Set In [A]
+        </button>
+        <button id="btn-set-out" class="btn btn-amber" title="Set Loop End [B] at current playhead and enable loop (Key: O or ])">
+          Set Out [B]
+        </button>
+        <button id="btn-loop-toggle" class="btn btn-amber" title="Toggle Continuous A-B Loop (Key: L)">
+          Loop: OFF
+        </button>
+        <div class="divider-v"></div>
+        <button id="btn-loop-half" class="btn btn-sm btn-mono" title="Halve loop length">&frac12;&times; Len</button>
+        <button id="btn-loop-double" class="btn btn-sm btn-mono" title="Double loop length">2&times; Len</button>
+        <button id="btn-loop-shift-left" class="btn btn-sm btn-mono" title="Shift entire loop window backward">&laquo; Shift</button>
+        <button id="btn-loop-shift-right" class="btn btn-sm btn-mono" title="Shift entire loop window forward">Shift &raquo;</button>
+        <button id="btn-loop-clear" class="btn btn-sm" title="Clear A-B loop">Clear</button>
+      </div>
+    </section>
+
+    <!-- Saved Practice Loops & Speed Trainer Strip -->
+    <section class="practice-strip">
+      <div class="strip-card">
+        <div class="strip-header">
+          <span class="strip-title">Saved Practice Loops (Keys 1&ndash;9)</span>
+          <button id="btn-save-loop" class="btn btn-sm btn-amber" title="Save current A-B region as a named practice loop">
+            + Save Current Loop
+          </button>
+        </div>
+        <div id="saved-loops-list" class="saved-loops-list">
+          <span style="font-size: 0.76rem; color: var(--text-muted);">
+            Set an A&ndash;B loop and click "+ Save Current Loop" to bookmark riffs, verses, or solos.
+          </span>
+        </div>
+      </div>
+
+      <div class="strip-card">
+        <div class="strip-header">
+          <span class="strip-title">Continuous Practice Speed Trainer (Auto-Ramp)</span>
+          <button id="btn-trainer-toggle" class="btn btn-sm" title="Automatically increase speed every N loop repetitions">
+            Trainer: OFF
+          </button>
+        </div>
+        <div class="trainer-controls">
+          <label>Add <input type="number" id="trainer-step" class="num-input" value="2" min="1" max="20" step="1" />%</label>
+          <label>every <input type="number" id="trainer-every" class="num-input" value="4" min="1" max="50" step="1" /> loops</label>
+          <label>up to <input type="number" id="trainer-max" class="num-input" value="100" min="25" max="200" step="5" />%</label>
+          <span id="trainer-status" class="btn-mono" style="margin-left: auto; color: var(--accent-cyan);">Rep 0</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3 Main Parameter Cards: Speed, Semitones, Fine Tune (440Hz Calibration) -->
+    <section class="controls-grid">
+      <!-- 1. SPEED / TEMPO -->
+      <div class="control-card">
+        <div class="card-top">
+          <div>
+            <div class="card-title">Speed (Tempo)</div>
+            <div class="card-subtitle">Independent time-stretch without altering pitch</div>
+          </div>
+          <div id="speed-badge" class="value-badge value-speed">1.00&times;</div>
+        </div>
+
+        <div class="meta-readout">
+          <span>Effective Tempo</span>
+          <span id="speed-meta" class="meta-highlight">100% (Original Speed)</span>
+        </div>
+
+        <input type="range" id="speed-slider" min="0.20" max="2.00" step="0.01" value="1.00" />
+
+        <div class="preset-row">
+          <button class="btn btn-sm btn-mono" data-speed-delta="-0.05">&minus;5%</button>
+          <button class="btn btn-sm btn-mono" data-speed-delta="-0.01">&minus;1%</button>
+          <button class="btn btn-sm btn-mono" data-speed-set="1.00">Reset (1.0&times;)</button>
+          <button class="btn btn-sm btn-mono" data-speed-delta="0.01">+1%</button>
+          <button class="btn btn-sm btn-mono" data-speed-delta="0.05">+5%</button>
+        </div>
+
+        <div class="preset-row">
+          <button class="btn btn-sm btn-mono" data-speed-set="0.50">0.50&times;</button>
+          <button class="btn btn-sm btn-mono" data-speed-set="0.65">0.65&times;</button>
+          <button class="btn btn-sm btn-mono" data-speed-set="0.75">0.75&times;</button>
+          <button class="btn btn-sm btn-mono" data-speed-set="0.85">0.85&times;</button>
+          <button class="btn btn-sm btn-mono" data-speed-set="0.90">0.90&times;</button>
+          <button class="btn btn-sm btn-mono" data-speed-set="1.25">1.25&times;</button>
+        </div>
+      </div>
+
+      <!-- 2. PITCH (SEMITONES / KEY CHANGES) -->
+      <div class="control-card">
+        <div class="card-top">
+          <div>
+            <div class="card-title">Pitch (Key / Semitones)</div>
+            <div class="card-subtitle">Transpose key or match Eb / drop tunings</div>
+          </div>
+          <div id="pitch-badge" class="value-badge value-pitch">0 st</div>
+        </div>
+
+        <div class="meta-readout">
+          <span>Transposition</span>
+          <span id="pitch-meta" class="meta-highlight">Original Key (Standard)</span>
+        </div>
+
+        <input type="range" id="pitch-slider" min="-12" max="12" step="1" value="0" />
+
+        <div class="preset-row">
+          <button class="btn btn-sm btn-mono" data-pitch-delta="-1">&minus;1 st</button>
+          <button class="btn btn-sm btn-mono" data-pitch-set="0">Reset (0 st)</button>
+          <button class="btn btn-sm btn-mono" data-pitch-delta="1">+1 st</button>
+        </div>
+
+        <div class="preset-row">
+          <button class="btn btn-sm btn-mono" data-pitch-set="-12" title="1 Octave Down">&minus;12</button>
+          <button class="btn btn-sm btn-mono" data-pitch-set="-2" title="D Standard (Whole Step Down)">&minus;2 (D)</button>
+          <button class="btn btn-sm btn-mono" data-pitch-set="-1" title="Eb Standard (Half Step Down)">&minus;1 (E&flat;)</button>
+          <button class="btn btn-sm btn-mono" data-pitch-set="1" title="Half Step Up (Capo 1)">+1</button>
+          <button class="btn btn-sm btn-mono" data-pitch-set="2" title="Whole Step Up (Capo 2)">+2</button>
+          <button class="btn btn-sm btn-mono" data-pitch-set="12" title="1 Octave Up">+12</button>
+        </div>
+      </div>
+
+      <!-- 3. FINE TUNE (CENTS / 440Hz CALIBRATION) -->
+      <div class="control-card">
+        <div class="card-top">
+          <div>
+            <div class="card-title">Fine Tune (Cents / 440Hz Fixer)</div>
+            <div class="card-subtitle">Correct off-pitch masters (Oasis, Smiths, 70s/90s tape speed)</div>
+          </div>
+          <div id="cents-badge" class="value-badge value-cents">0 c</div>
+        </div>
+
+        <div class="meta-readout">
+          <span id="cents-source-hz">Source A4: 440.0 Hz &rarr; 440 Hz</span>
+          <span id="cents-total-ratio" class="meta-highlight">Ratio: 1.0000&times;</span>
+        </div>
+
+        <input type="range" id="cents-slider" min="-100" max="100" step="1" value="0" />
+
+        <div class="preset-row">
+          <button class="btn btn-sm btn-mono" data-cents-delta="-10">&minus;10c</button>
+          <button class="btn btn-sm btn-mono" data-cents-delta="-5">&minus;5c</button>
+          <button class="btn btn-sm btn-mono" data-cents-delta="-1">&minus;1c</button>
+          <button class="btn btn-sm btn-mono" data-cents-set="0">Reset (0c)</button>
+          <button class="btn btn-sm btn-mono" data-cents-delta="1">+1c</button>
+          <button class="btn btn-sm btn-mono" data-cents-delta="5">+5c</button>
+          <button class="btn btn-sm btn-mono" data-cents-delta="10">+10c</button>
+        </div>
+
+        <div class="preset-row">
+          <button class="btn btn-sm btn-mono" data-cents-set="-31" title="Corrects ~448Hz sharp masters (e.g. Oasis 'Definitely Maybe') down to 440Hz">&minus;31c (448&rarr;440Hz)</button>
+          <button class="btn btn-sm btn-mono" data-cents-set="-45" title="Corrects quarter-tone sharp recordings down to 440Hz">&minus;45c (~&frac14;-tone sharp)</button>
+          <button class="btn btn-sm btn-mono" data-cents-set="32" title="Corrects ~432Hz flat recordings up to 440Hz">+32c (432&rarr;440Hz)</button>
+        </div>
+
+        <!-- Built-in 440Hz Reference Tuning Tone to match by ear -->
+        <div class="ref-tone-box">
+          <span class="ref-tone-label" title="Play a pure A=440Hz standard reference note while adjusting Fine Tune until the song matches">
+            440Hz Ear-Match Reference:
+          </span>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <select id="ref-note-select" class="select-input">
+              <option value="82.41">E2 (Low E - 82.4 Hz)</option>
+              <option value="110.00">A2 (Open A - 110.0 Hz)</option>
+              <option value="146.83">D3 (Open D - 146.8 Hz)</option>
+              <option value="196.00">G3 (Open G - 196.0 Hz)</option>
+              <option value="220.00" selected>A3 (220.0 Hz)</option>
+              <option value="246.94">B3 (Open B - 246.9 Hz)</option>
+              <option value="261.63">C4 (Middle C - 261.6 Hz)</option>
+              <option value="329.63">E4 (High E - 329.6 Hz)</option>
+              <option value="440.00">A4 (Concert 440.0 Hz)</option>
+            </select>
+            <button id="btn-ref-tone" class="btn btn-sm btn-tone" title="Hold or click to toggle 440Hz reference tone">
+              &#9835; Tone: OFF
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer Keyboard Shortcuts -->
+  <footer class="app-footer">
+    <div class="kbd-list">
+      <span><kbd>Space</kbd> Play / Pause</span>
+      <span><kbd>I</kbd> or <kbd>[</kbd> Set Loop In (A)</span>
+      <span><kbd>O</kbd> or <kbd>]</kbd> Set Loop Out (B)</span>
+      <span><kbd>L</kbd> Toggle Loop</span>
+      <span><kbd>W</kbd> / <kbd>Backspace</kbd> Jump to Loop Start</span>
+      <span><kbd>&larr;</kbd> <kbd>&rarr;</kbd> Seek &plusmn;5s</span>
+      <span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> Speed &plusmn;5%</span>
+      <span><kbd>1</kbd>&ndash;<kbd>9</kbd> Recall Saved Loop</span>
+    </div>
+    <div>100% Local Offline Web Audio Phase Vocoder</div>
+  </footer>
+
+  <script src="dsp.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
